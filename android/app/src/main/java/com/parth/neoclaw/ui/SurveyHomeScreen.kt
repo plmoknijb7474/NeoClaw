@@ -167,14 +167,11 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
          override fun onPageFinished(view:WebView,url:String) {
           super.onPageFinished(view,url)
           pageLoading=false
-          if(url != lastProcessedUrl) {
-           lastProcessedUrl=url
-           pageNumber += 1
-           currentPageTitle=view.title ?: "Untitled page"
-           currentPageUrl=url
-           currentQuestion="Page loaded; checking visible form fields"
-           logEvent("Page $pageNumber loaded: ${view.title ?: url}")
-          }
+          pageNumber += 1
+          currentPageTitle=view.title ?: "Untitled page"
+          currentPageUrl=url
+          currentQuestion="Page loaded; checking visible form fields"
+          logEvent("Page $pageNumber loaded: ${view.title ?: url}")
           val js = "(function(){var t=(document.body&&document.body.innerText)||'';var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));return JSON.stringify({captcha:/captcha|verify you are human|prove you are human|security challenge/i.test(t),next:!!x,count:document.querySelectorAll('input,textarea,select').length,done:/thank you for completing|survey completed|successfully submitted/i.test(t),rejected:/screened out|not eligible|you do not qualify|disqualified/i.test(t)})})()"
           view.evaluateJavascript(js) { raw ->
            val result=raw.orEmpty()
@@ -203,7 +200,11 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
       })
       if(captchaPaused) {
        Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
-       Button(onClick={captchaPaused=false;logEvent("User resumed after CAPTCHA")},modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
+       Button(onClick={
+        captchaPaused=false
+        logEvent("User resumed after CAPTCHA in the same browser session")
+        browser?.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'waiting'})()") { result -> if(result?.contains("moved")==true) logEvent("Continued with Next / Continue after manual CAPTCHA") }
+       },modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
       }
       Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=cs.surfaceVariant)) {
        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
