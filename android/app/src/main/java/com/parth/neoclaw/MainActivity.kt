@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable("survey") {
-                        SurveyHomeScreen(onBack = { navController.popBackStack() })
+                        SurveyHomeScreen(orchestrator = orchestrator, onBack = { navController.popBackStack() })
                     }
                     composable("settings") {
                         SettingsScreen(
