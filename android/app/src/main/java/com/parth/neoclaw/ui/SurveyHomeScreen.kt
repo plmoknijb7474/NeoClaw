@@ -333,7 +333,7 @@ Scaffold(
           Text("Auto-follow Next / Continue",modifier=Modifier.weight(1f),fontSize=13.sp)
           Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;lastAutoAdvanceFingerprint="";logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
          }
-         OutlinedButton(onClick={browser?.let { scanSurveyPage(it) }},modifier=Modifier.fillMaxWidth(),enabled=!pageLoading&&!captchaPaused) { Text("Scan current page") }
+         OutlinedButton(onClick = { val currentBrowser = browser; if (currentBrowser != null) scanSurveyPage(currentBrowser) }, modifier=Modifier.fillMaxWidth(), enabled=!pageLoading&&!captchaPaused) { Text("Scan current page") }
          Text("Only clear Next / Continue controls are followed. Submit, Finish, Complete and unclear actions are not activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
         }
        }
