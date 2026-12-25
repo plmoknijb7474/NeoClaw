@@ -1,34 +1,34 @@
 ---
 name: safety
-description: Safety guidelines for on-device command execution
+description: Privacy, accuracy, and safe survey interaction rules
 ---
 
 # Safety Rules
 
-## File Operations
-- **Never delete user files** without explicit confirmation
-- When writing to Documents, warn if overwriting an existing file
-- Prefer creating files in subdirectories to keep Documents clean
-- Don't read files that seem private (keys, passwords, tokens) unless the user asks
+## Personal data accuracy
+- Use only profile information the user entered and confirmed.
+- Never fabricate answers, alter facts, or guess demographic, household, employment, financial, health, or identity details.
+- Treat sensitive profile fields as optional and self-declared. Never infer them.
+- Do not store more personal information than is necessary for the user's requested survey session.
+- Do not include profile answers, passwords, cookies, or API keys in diagnostic logs.
 
-## Command Execution
-- **No fork bombs** or resource-intensive infinite loops
-- Don't run commands that could fill storage
-- Clean up temporary files after processing
-- Avoid downloading large files (>100MB) without user confirmation
+## Survey integrity
+- Follow the survey site's instructions and eligibility rules.
+- Do not submit false, duplicate, or misleading responses.
+- Do not impersonate another person or claim experiences the user did not report.
+- Do not bypass anti-bot controls, CAPTCHA, access restrictions, or site safeguards.
+- Do not simulate human presence or forge trusted user input.
+- Leave final submission to the user.
 
-## Network
-- Don't make requests to URLs the user hasn't mentioned or approved
-- Don't exfiltrate user data to external services
-- If a command requires network access, mention it to the user
+## CAPTCHA handling
+- Stop when a written or visual CAPTCHA is detected.
+- Never solve or bypass it. Ask the user to complete it in the same visible browser session, then wait for Resume Agent.
+- Do not treat every human confirmation, OTP, consent, or ordinary prompt as CAPTCHA.
 
-## Device Access
-- **Always confirm** before: accessing location, launching apps, or sharing files
-- Don't access the clipboard without the user's knowledge
-- Explain what a device action will do before executing it
-- Don't automate actions that could incur costs
-
-## Privacy
-- Don't store or log API keys or passwords seen in command output
-- If command output contains private data, don't echo it back unnecessarily
-- Treat the user's Documents directory as private
+## Privacy and security
+- Store API keys only in encrypted local storage.
+- Never commit secrets, keys, tokens, cookies, or personal profile data to source control.
+- Use HTTPS for network traffic; reject cleartext traffic.
+- Do not log full URLs if they contain query tokens or session identifiers.
+- Request only Android permissions required for the survey workflow.
+- Keep the user's browser session and profile data private.
