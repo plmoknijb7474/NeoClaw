@@ -94,6 +94,14 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
  var eligibilityStage by remember { mutableStateOf("Waiting for survey") }
  var pageNumber by remember { mutableIntStateOf(0) }
  var surveyOutcome by remember { mutableStateOf("Pending") }
+ var currentPageTitle by remember { mutableStateOf("Not loaded") }
+ var currentPageUrl by remember { mutableStateOf("") }
+ var currentQuestion by remember { mutableStateOf("Waiting for page") }
+ var nextButtonLabel by remember { mutableStateOf("Not found") }
+ var pageLoading by remember { mutableStateOf(false) }
+ var autoAdvance by remember { mutableStateOf(true) }
+ var lastProcessedUrl by remember { mutableStateOf("") }
+ var lastSiteMessage by remember { mutableStateOf("No result message detected") }
  fun logEvent(message: String) { val stamp=SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()); activity=(activity + "$stamp  $message").takeLast(80) }
  Scaffold(
   containerColor=cs.background,
@@ -151,18 +159,39 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
         settings.domStorageEnabled=true
         webChromeClient=WebChromeClient()
         webViewClient=object:WebViewClient() {
+         override fun onPageStarted(view:WebView,url:String,favicon:android.graphics.Bitmap?) {
+          super.onPageStarted(view,url,favicon)
+          pageLoading=true
+          currentPageUrl=url
+         }
          override fun onPageFinished(view:WebView,url:String) {
           super.onPageFinished(view,url)
-          pageNumber += 1
-          if(pageNumber == 1) { profileStage="Page opened — analysis pending"; logEvent("Page 1 — Profile | تم فتح صفحة الملف الشخصي") }
-          else { eligibilityStage="Page opened — checking pending"; logEvent("Page " + pageNumber + " — Eligibility / Survey | تم فتح الصفحة") }
-          logEvent("Page loaded: ${view.title ?: url}")
-          view.evaluateJavascript("(document.body && document.body.innerText || '').slice(0,12000)") { raw ->
-           val text=raw.orEmpty().lowercase()
-           val captcha= listOf("captcha","verify you are human","prove you are human","security challenge").any { text.contains(it) }
-           if(captcha) { captchaPaused=true; logEvent("CAPTCHA detected — waiting for you to solve it") }
-           if(listOf("thank you for completing","survey completed","successfully submitted").any { text.contains(it) }) { surveyOutcome="Accepted"; logEvent("Site displayed a completion message") }
-           else if(listOf("screened out","not eligible","you do not qualify","disqualified").any { text.contains(it) }) { surveyOutcome="Rejected / Screened out"; logEvent("Site displayed an ineligibility message") }
+          pageLoading=false
+          if(url != lastProcessedUrl) {
+           lastProcessedUrl=url
+           pageNumber += 1
+           currentPageTitle=view.title ?: "Untitled page"
+           currentPageUrl=url
+           currentQuestion="Page loaded; checking visible form fields"
+           logEvent("Page $pageNumber loaded: ${view.title ?: url}")
+          }
+          val js = "(function(){var t=(document.body&&document.body.innerText)||'';var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));return JSON.stringify({captcha:/captcha|verify you are human|prove you are human|security challenge/i.test(t),next:!!x,count:document.querySelectorAll('input,textarea,select').length,done:/thank you for completing|survey completed|successfully submitted/i.test(t),rejected:/screened out|not eligible|you do not qualify|disqualified/i.test(t)})})()"
+          view.evaluateJavascript(js) { raw ->
+           val result=raw.orEmpty()
+           captchaPaused=result.contains("\\"captcha\\":true")
+           val hasNext=result.contains("\\"next\\":true")
+           nextButtonLabel=if(hasNext) "Next / Continue" else "Not found"
+           val count=Regex("\\"count\\":(\\d+)").find(result)?.groupValues?.getOrNull(1)
+           currentQuestion=count?.let { "$it visible form fields" } ?: "Page scanned"
+           if(captchaPaused) logEvent("CAPTCHA detected — paused for manual completion")
+           if(result.contains("\\"done\\":true")) { surveyOutcome="Site reported completion"; lastSiteMessage="Completion message displayed by the website"; logEvent(lastSiteMessage) }
+           else if(result.contains("\\"rejected\\":true")) { surveyOutcome="Site reported screening out"; lastSiteMessage="Ineligibility message displayed by the website"; logEvent(lastSiteMessage) }
+           if(hasNext && autoAdvance && !captchaPaused) {
+            logEvent("Next / Continue detected")
+            view.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'none'})()") { clicked ->
+             if(clicked?.contains("moved")==true) logEvent("Advanced using ordinary Next / Continue")
+            }
+           }
           }
          }
         }
@@ -175,6 +204,25 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
       if(captchaPaused) {
        Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
        Button(onClick={captchaPaused=false;logEvent("User resumed after CAPTCHA")},modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
+      }
+      Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=cs.surfaceVariant)) {
+       Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+        Text("Live Agent Dashboard",fontWeight=FontWeight.Bold,fontSize=18.sp)
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Text(if(captchaPaused) "Paused — CAPTCHA" else if(pageLoading) "Loading page" else "Monitoring",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+         Text("Page $pageNumber",color=cs.primary,fontWeight=FontWeight.Bold)
+        }
+        Text("Current page: $currentPageTitle",fontSize=13.sp)
+        Text("Current question / fields: $currentQuestion",fontSize=13.sp)
+        Text("Navigation: $nextButtonLabel",fontSize=13.sp)
+        Text("Website result: $surveyOutcome",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+        Text("Signal: $lastSiteMessage",fontSize=12.sp,color=cs.onSurfaceVariant)
+        Row(verticalAlignment=Alignment.CenterVertically) {
+         Text("Auto-follow Next / Continue",modifier=Modifier.weight(1f),fontSize=13.sp)
+         Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
+        }
+        Text("Final Submit / Finish controls are never activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
+       }
       }
       Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
       ActivityLine("Survey opened","تم فتح رابط الاستبيان","Opened")
