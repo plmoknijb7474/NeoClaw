@@ -1,0 +1,113 @@
+package com.parth.neoclaw.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+
+private data class ProfileField(val key: String, val label: String, val hint: String = "", val numeric: Boolean = false)
+private val personalFields = listOf(
+ ProfileField("age","Age","Your age",true),
+ ProfileField("birth","Date / Year of Birth","e.g. 2007"),
+ ProfileField("marital","Marital Status","e.g. Single, Married"),
+ ProfileField("household","Household Size","Number of people",true),
+ ProfileField("personal_income","Personal Annual Income (Before Taxes)","Amount and currency"),
+ ProfileField("household_income","Total Household Annual Income (Before Taxes)","Amount and currency"),
+ ProfileField("zip","ZIP / Postal Code","Postal code"),
+ ProfileField("state","State / Region","State or region"),
+ ProfileField("country","Country","Country")
+)
+private val workFields = listOf(
+ ProfileField("occupation","Occupation / Work Type","Your occupation"),
+ ProfileField("company","Company Name","Company or employer"),
+ ProfileField("specialization","Job Specialization / Role","Your role"),
+ ProfileField("employees","Number of Employees","Company size",true),
+ ProfileField("revenue","Company Annual Revenue","Amount and currency")
+)
+private val vehicleFields = listOf(
+ ProfileField("car_owned","Car Ownership","Yes / No"),
+ ProfileField("car_model","Car Make and Model","Make and model, if applicable")
+)
+private val familyFields = listOf(
+ ProfileField("family_ages","Family Members' Ages","Only details you know"),
+ ProfileField("family_nationalities","Family Members' Nationalities","Only details you know"),
+ ProfileField("family_genders","Family Members' Genders","Only details you know")
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SurveyHomeScreen(onBack: () -> Unit) {
+ val context= LocalContext.current
+ val cs= MaterialTheme.colorScheme
+ val prefs= remember { encryptedSurveyPrefs(context) }
+ val fields=personalFields+workFields+vehicleFields+familyFields
+ val values= remember {
+  mutableStateMapOf<String,String>().apply {
+   fields.forEach { put(it.key,prefs.getString(it.key,"") ?: "") }
+   put("survey_url",prefs.getString("survey_url","") ?: "")
+  }
+ }
+ var saved by remember { mutableStateOf(false) }
+ Scaffold(
+  containerColor=cs.background,
+  topBar={ TopAppBar(title={Text("Survey Assistant",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},colors=TopAppBarDefaults.topAppBarColors(containerColor=cs.background)) }
+ ) { inset ->
+  Column(Modifier.fillMaxSize().padding(inset).verticalScroll(rememberScrollState()).imePadding().padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+   Surface(color=cs.primaryContainer,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()) {
+    Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+     Icon(Icons.Default.Assignment,null,tint=cs.onPrimaryContainer); Spacer(Modifier.width(12.dp))
+     Column { Text("Start a survey",fontSize=19.sp,fontWeight=FontWeight.Bold,color=cs.onPrimaryContainer); Text("Paste the survey link and review your profile.",fontSize=13.sp,color=cs.onPrimaryContainer) }
+    }
+   }
+   OutlinedTextField(values["survey_url"].orEmpty(),{values["survey_url"]=it;saved=false},Modifier.fillMaxWidth(),label={Text("Survey URL")},placeholder={Text("https://...")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),shape=RoundedCornerShape(14.dp))
+   SurveyProfileSection("Personal Information",personalFields,values){saved=false}
+   SurveyProfileSection("Work & Company",workFields,values){saved=false}
+   SurveyProfileSection("Vehicle",vehicleFields,values){saved=false}
+   SurveyProfileSection("Family Information",familyFields,values){saved=false}
+   Text("Enter only information you know is accurate. Unknown answers must remain blank.",color=cs.onSurfaceVariant,fontSize=12.sp)
+   Button(onClick={
+    prefs.edit().apply { putString("survey_url",values["survey_url"].orEmpty()); fields.forEach { putString(it.key,values[it.key].orEmpty()) } }.apply()
+    saved=true
+   },Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
+    Icon(Icons.Default.Save,null); Spacer(Modifier.width(8.dp)); Text(if(saved)"Profile Saved" else "Save Profile",fontWeight=FontWeight.Bold)
+   }
+   Spacer(Modifier.height(20.dp))
+  }
+ }
+}
+
+@Composable
+private fun SurveyProfileSection(title:String,fields:List<ProfileField>,values:MutableMap<String,String>,onChanged:()->Unit) {
+ val cs=MaterialTheme.colorScheme
+ Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=cs.surface)) {
+  Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+   Text(title,fontWeight=FontWeight.Bold,fontSize=17.sp,color=cs.onSurface)
+   fields.forEach { f ->
+    OutlinedTextField(value=values[f.key].orEmpty(),onValueChange={values[f.key]=it;onChanged()},modifier=Modifier.fillMaxWidth(),label={Text(f.label)},placeholder={if(f.hint.isNotBlank())Text(f.hint)},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(f.numeric)KeyboardType.Number else KeyboardType.Text),shape=RoundedCornerShape(12.dp))
+   }
+  }
+ }
+}
+
+private fun encryptedSurveyPrefs(context:Context):android.content.SharedPreferences {
+ val master=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+ return EncryptedSharedPreferences.create(context,"survey_profile_secure",master,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+}
