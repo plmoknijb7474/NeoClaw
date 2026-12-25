@@ -137,8 +137,11 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
      var fieldLabels=fields.map(function(e){return e.getAttribute('aria-label')||e.getAttribute('name')||e.getAttribute('id')||e.tagName}).slice(0,16).join('|');
      var progress=document.querySelector('[aria-valuenow]')?document.querySelector('[aria-valuenow]').getAttribute('aria-valuenow'):'';
      var fingerprint=[location.href,document.title,headings,fieldLabels,controlLabels,progress,bodyText.slice(0,220),bodyText.slice(-180)].join('¦');
-     var captcha=/captcha|verify you are human|prove you are human|security challenge|human verification/i.test(bodyText)||
-      !!document.querySelector('iframe[src*="captcha" i],iframe[title*="captcha" i],[id*="captcha" i],[class*="captcha" i]');
+     var captchaText=/verify (that )?you are human|prove (that )?you are human|security challenge|human verification|complete the captcha|enter the characters|captcha required/i.test(bodyText) ||
+       (/captcha/i.test(bodyText)&&/enter|solve|complete|verify|challenge/i.test(bodyText));
+     var captchaFrame=!!document.querySelector('iframe[src*="captcha" i],iframe[title*="captcha" i],[id*="captcha" i],[class*="captcha" i]');
+     var captchaResponse=document.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"],textarea[name="h-captcha-response"],input[name="h-captcha-response"]');
+     var captcha=captchaText || (captchaFrame && !(captchaResponse && (captchaResponse.value||'').trim()));
      var done=/thank you for completing|survey completed|successfully submitted|your response has been recorded/i.test(bodyText);
      var rejected=/screened out|not eligible|you do not qualify|disqualified|not a match for this survey/i.test(bodyText);
      var message=done?'Website completion message detected':(rejected?'Website ineligibility message detected':'No clear result message');
@@ -317,7 +320,7 @@ Scaffold(
           Text(if(captchaPaused) "Paused — CAPTCHA" else if(pageLoading) "Loading page" else "Monitoring",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
           Text("Page $pageNumber",color=cs.primary,fontWeight=FontWeight.Bold)
          }
-         LinearProgressIndicator(progress=if(pageLoading) 0.35f else if(captchaPaused) 0f else 1f,modifier=Modifier.fillMaxWidth())
+         if(pageLoading) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
          Text("Session elapsed: " + (elapsedSeconds / 60) + "m " + (elapsedSeconds % 60) + "s",fontSize=13.sp)
          Text("Pages detected: $totalPagesSeen  •  Visible fields: $visibleFieldCount",fontSize=13.sp)
          Text("Current page: $currentPageTitle",fontSize=13.sp)
@@ -333,11 +336,12 @@ Scaffold(
          OutlinedButton(onClick={browser?.let { scanSurveyPage(it) }},modifier=Modifier.fillMaxWidth(),enabled=!pageLoading&&!captchaPaused) { Text("Scan current page") }
          Text("Only clear Next / Continue controls are followed. Submit, Finish, Complete and unclear actions are not activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
         }
-       }Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
+       }
+       Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
       ActivityLine("Survey opened","تم فتح رابط الاستبيان","Opened")
       ActivityLine("Pages detected","$totalPagesSeen pages observed in this browser session","Live")
        ActivityLine("Visible fields","$visibleFieldCount fields detected on the current page","Live")
-      ActivityLine("Current page",currentPageTitle+" — "+currentPageUrl,if(pageLoading) "Loading" else "Loaded")
+      ActivityLine("Current page",currentPageTitle+" — "+(android.net.Uri.parse(currentPageUrl).host ?: "Unavailable"),if(pageLoading) "Loading" else "Loaded")
       Row(verticalAlignment=Alignment.CenterVertically) {
        Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
        TextButton(onClick={onViewResult(surveyOutcome)}) { Text("View result") }
