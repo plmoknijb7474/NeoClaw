@@ -11,6 +11,10 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.parth.neoclaw.engine.AgentOrchestrator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,7 +59,7 @@ private val familyFields = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SurveyHomeScreen(onBack: () -> Unit) {
+fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
  val context= LocalContext.current
  val cs= MaterialTheme.colorScheme
  val prefs= remember { encryptedSurveyPrefs(context) }
@@ -67,6 +71,8 @@ fun SurveyHomeScreen(onBack: () -> Unit) {
   }
  }
  var saved by remember { mutableStateOf(false) }
+ var apiKeyInput by remember { mutableStateOf("") }
+ var apiKeyAdded by remember { mutableStateOf(orchestrator.llmService.hasAPIKey) }
  Scaffold(
   containerColor=cs.background,
   topBar={ TopAppBar(title={Text("Survey Assistant",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},colors=TopAppBarDefaults.topAppBarColors(containerColor=cs.background)) }
@@ -79,6 +85,23 @@ fun SurveyHomeScreen(onBack: () -> Unit) {
     }
    }
    OutlinedTextField(values["survey_url"].orEmpty(),{values["survey_url"]=it;saved=false},Modifier.fillMaxWidth(),label={Text("Survey URL")},placeholder={Text("https://...")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),shape=RoundedCornerShape(14.dp))
+   Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=cs.surface)) {
+    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+     Row(verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.Key,null,tint=cs.primary); Spacer(Modifier.width(8.dp)); Text("API Key",fontWeight=FontWeight.Bold,fontSize=17.sp) }
+     OutlinedTextField(value=apiKeyInput,onValueChange={apiKeyInput=it},modifier=Modifier.fillMaxWidth(),label={Text("Enter API Key")},placeholder={Text("Paste your key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),shape=RoundedCornerShape(12.dp))
+     Button(onClick={
+      val key=apiKeyInput.trim()
+      if(key.isNotEmpty()) {
+       orchestrator.secureStorage.save(orchestrator.llmService.activeProvider.keychainKey,key)
+       apiKeyInput=""
+       apiKeyAdded=true
+      }
+     },enabled=apiKeyInput.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
+      Icon(Icons.Default.Add,null); Spacer(Modifier.width(6.dp)); Text("Add")
+     }
+     Text(if(apiKeyAdded)"A key is saved for the configured connection." else "Add a key for the connection configured in the app.",fontSize=12.sp,color=cs.onSurfaceVariant)
+    }
+   }
    SurveyProfileSection("Personal Information",personalFields,values){saved=false}
    SurveyProfileSection("Work & Company",workFields,values){saved=false}
    SurveyProfileSection("Vehicle",vehicleFields,values){saved=false}
