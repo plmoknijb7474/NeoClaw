@@ -1,13 +1,12 @@
 package com.parth.neoclaw.ui
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -19,12 +18,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.parth.neoclaw.engine.AgentOrchestrator
 import androidx.compose.material3.*
@@ -38,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.json.JSONTokener
+import org.json.JSONObject
 
 private data class ProfileField(val key: String, val label: String, val hint: String = "", val numeric: Boolean = false)
 private val personalFields = listOf(
@@ -90,20 +89,133 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
  var browserReady by remember { mutableStateOf(false) }
  var captchaPaused by remember { mutableStateOf(false) }
  var activity by remember { mutableStateOf(listOf("Ready — add a survey URL to begin.")) }
- var profileStage by remember { mutableStateOf("Waiting for survey") }
- var eligibilityStage by remember { mutableStateOf("Waiting for survey") }
- var pageNumber by remember { mutableIntStateOf(0) }
- var surveyOutcome by remember { mutableStateOf("Pending") }
- var currentPageTitle by remember { mutableStateOf("Not loaded") }
- var currentPageUrl by remember { mutableStateOf("") }
- var currentQuestion by remember { mutableStateOf("Waiting for page") }
- var nextButtonLabel by remember { mutableStateOf("Not found") }
- var pageLoading by remember { mutableStateOf(false) }
- var autoAdvance by remember { mutableStateOf(true) }
- var lastProcessedUrl by remember { mutableStateOf("") }
- var lastSiteMessage by remember { mutableStateOf("No result message detected") }
- fun logEvent(message: String) { val stamp=SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()); activity=(activity + "$stamp  $message").takeLast(80) }
- Scaffold(
+   var pageNumber by remember { mutableIntStateOf(0) }
+  var totalPagesSeen by remember { mutableIntStateOf(0) }
+  var visibleFieldCount by remember { mutableIntStateOf(0) }
+  var surveyOutcome by remember { mutableStateOf("Pending") }
+  var currentPageTitle by remember { mutableStateOf("Not loaded") }
+  var currentPageUrl by remember { mutableStateOf("") }
+  var currentQuestion by remember { mutableStateOf("Waiting for page") }
+  var nextButtonLabel by remember { mutableStateOf("Not found") }
+  var pageLoading by remember { mutableStateOf(false) }
+  var autoAdvance by remember { mutableStateOf(true) }
+  var lastSiteMessage by remember { mutableStateOf("No result message detected") }
+  var lastFingerprint by remember { mutableStateOf("") }
+  var lastAutoAdvanceFingerprint by remember { mutableStateOf("") }
+  var sessionStartedAt by remember { mutableLongStateOf(0L) }
+  var elapsedSeconds by remember { mutableLongStateOf(0L) }
+  var loadRequest by remember { mutableIntStateOf(0) }
+  var appliedLoadRequest by remember { mutableIntStateOf(-1) }
+  fun logEvent(message: String) {
+   val stamp=SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+   activity=(activity + "$stamp  $message").takeLast(80)
+  }
+  fun scanSurveyPage(view: WebView) {
+   if (captchaPaused || pageLoading || view.url.isNullOrBlank()) return
+   val scanJs = """
+    (function(){
+     var norm=function(e){return ((e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('title')||'')+'').replace(/\s+/g,' ').trim().toLowerCase()};
+     var visible=function(e){return !!(e&&e.offsetParent!==null&&!e.disabled&&e.getAttribute('aria-disabled')!=='true')};
+     var controls=Array.from(document.querySelectorAll('button,a[href],[role=button],input[type=button],input[type=submit]')).filter(visible);
+     var allowed=['next','next page','continue','continue to next','continue to next page','next step','continue survey'];
+     var next=controls.find(function(e){
+      if(!allowed.includes(norm(e)))return false;
+      if(e.tagName==='A'&&e.href){try{if(new URL(e.href,location.href).origin!==location.origin)return false}catch(err){return false}}
+      return true;
+     });
+     var bodyText=((document.body&&document.body.innerText)||'').replace(/\s+/g,' ').trim();
+     var fields=Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select')).filter(visible);
+     var first=fields.find(function(e){
+      var type=(e.type||'').toLowerCase();
+      if(['checkbox','radio','file','submit','button'].includes(type))return false;
+      return !((e.value||'').trim());
+     });
+     var question='';
+     if(first){var labels=first.labels;question=(first.getAttribute('aria-label')||(labels&&labels.length?labels[0].innerText:'')||first.getAttribute('placeholder')||first.name||first.id||'Unanswered field').trim()}
+     var headings=Array.from(document.querySelectorAll('h1,h2,h3,legend')).filter(visible).map(norm).slice(0,8).join('|');
+     var controlLabels=controls.map(norm).slice(0,12).join('|');
+     var fieldLabels=fields.map(function(e){return e.getAttribute('aria-label')||e.getAttribute('name')||e.getAttribute('id')||e.tagName}).slice(0,16).join('|');
+     var progress=document.querySelector('[aria-valuenow]')?document.querySelector('[aria-valuenow]').getAttribute('aria-valuenow'):'';
+     var fingerprint=[location.href,document.title,headings,fieldLabels,controlLabels,progress,bodyText.slice(0,220),bodyText.slice(-180)].join('¦');
+     var captcha=/captcha|verify you are human|prove you are human|security challenge|human verification/i.test(bodyText)||
+      !!document.querySelector('iframe[src*="captcha" i],iframe[title*="captcha" i],[id*="captcha" i],[class*="captcha" i]');
+     var done=/thank you for completing|survey completed|successfully submitted|your response has been recorded/i.test(bodyText);
+     var rejected=/screened out|not eligible|you do not qualify|disqualified|not a match for this survey/i.test(bodyText);
+     var message=done?'Website completion message detected':(rejected?'Website ineligibility message detected':'No clear result message');
+     return JSON.stringify({captcha:captcha,done:done,rejected:rejected,hasNext:!!next,nextLabel:next?norm(next):'',
+      fieldCount:fields.length,question:question||(fields.length?'Visible form fields detected':'No visible form fields'),
+      title:document.title||'Untitled page',url:location.href,fingerprint:fingerprint,message:message});
+    })()
+   """.trimIndent()
+   view.evaluateJavascript(scanJs) { raw ->
+    val decoded=try { JSONTokener(raw ?: "null").nextValue() as? String } catch (_:Exception) { null }
+    if(decoded.isNullOrBlank()) return@evaluateJavascript
+    val data=try { JSONObject(decoded) } catch (_:Exception) { return@evaluateJavascript }
+    if(data.optBoolean("captcha")) {
+     if(!captchaPaused){captchaPaused=true;logEvent("CAPTCHA detected — paused for manual completion")}
+     return@evaluateJavascript
+    }
+    val fingerprint=data.optString("fingerprint")
+    if(fingerprint.isNotBlank()&&fingerprint!=lastFingerprint){
+     lastFingerprint=fingerprint
+     pageNumber+=1
+     totalPagesSeen=pageNumber
+     currentPageTitle=data.optString("title","Untitled page")
+     currentPageUrl=data.optString("url",view.url ?: "")
+     logEvent("Page $pageNumber detected: $currentPageTitle")
+    }
+    visibleFieldCount=data.optInt("fieldCount",0)
+    currentQuestion=data.optString("question","Page scanned")
+    val hasNext=data.optBoolean("hasNext")
+    nextButtonLabel=if(hasNext)data.optString("nextLabel","Next / Continue") else "Not found"
+    if(data.optBoolean("done")&&surveyOutcome!="Site reported completion"){
+     surveyOutcome="Site reported completion"
+     lastSiteMessage=data.optString("message","Website completion message detected")
+     logEvent(lastSiteMessage)
+    }else if(data.optBoolean("rejected")&&surveyOutcome!="Site reported screening out"){
+     surveyOutcome="Site reported screening out"
+     lastSiteMessage=data.optString("message","Website ineligibility message detected")
+     logEvent(lastSiteMessage)
+    }
+    if(hasNext&&autoAdvance&&surveyOutcome=="Pending"&&fingerprint!=lastAutoAdvanceFingerprint){
+     lastAutoAdvanceFingerprint=fingerprint
+     logEvent("Eligible Next / Continue control detected")
+     val clickJs="""
+      (function(){
+       var norm=function(e){return ((e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('title')||'')+'').replace(/\s+/g,' ').trim().toLowerCase()};
+       var visible=function(e){return !!(e&&e.offsetParent!==null&&!e.disabled&&e.getAttribute('aria-disabled')!=='true')};
+       var allowed=['next','next page','continue','continue to next','continue to next page','next step','continue survey'];
+       var controls=Array.from(document.querySelectorAll('button,a[href],[role=button],input[type=button],input[type=submit]')).filter(visible);
+       var next=controls.find(function(e){if(!allowed.includes(norm(e)))return false;if(e.tagName==='A'&&e.href){try{if(new URL(e.href,location.href).origin!==location.origin)return false}catch(err){return false}}return true});
+       if(next){next.click();return 'clicked'}return 'not-found';
+      })()
+     """.trimIndent()
+     view.evaluateJavascript(clickJs){clickRaw->
+      val clicked=try{JSONTokener(clickRaw ?: "null").nextValue() as? String}catch(_:Exception){null}
+      if(clicked=="clicked")logEvent("Advanced using Next / Continue in the same browser session")
+      else{lastAutoAdvanceFingerprint="";logEvent("Next / Continue changed before activation; waiting")}
+     }
+    }
+   }
+  }
+  DisposableEffect(browserReady,browser) {
+   val activeBrowser=browser
+   if(!browserReady||activeBrowser==null){
+    onDispose { }
+   }else{
+    val handler=Handler(Looper.getMainLooper())
+    val poller=object:Runnable{
+     override fun run(){
+      if(!captchaPaused&&!pageLoading)scanSurveyPage(activeBrowser)
+      if(sessionStartedAt>0L)elapsedSeconds=((System.currentTimeMillis()-sessionStartedAt)/1000L).coerceAtLeast(0L)
+      handler.postDelayed(this,1500L)
+     }
+    }
+    handler.post(poller)
+    onDispose{handler.removeCallbacks(poller)}
+   }
+  }
+Scaffold(
   containerColor=cs.background,
   topBar={ TopAppBar(title={Text("Survey Assistant",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},colors=TopAppBarDefaults.topAppBarColors(containerColor=cs.background)) }
  ) { inset ->
@@ -136,18 +248,27 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
     Button(onClick={
      val url=values["survey_url"].orEmpty().trim()
      if(url.startsWith("https://")) {
-      requestedUrl=url
-      pageNumber=0
-      profileStage="Waiting for page analysis"
-      eligibilityStage="Waiting"
-      logEvent("Survey opened — تم فتح رابط الاستبيان")
-      browser?.loadUrl(url)
-      browserReady=true
-      captchaPaused=false
-      surveyOutcome="Pending"
-      logEvent("Opening survey page")
-     } else logEvent("Please enter a valid HTTPS survey URL")
-    },modifier=Modifier.weight(1f)) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Open Survey") }
+       requestedUrl=url
+       pageNumber=0
+       totalPagesSeen=0
+       visibleFieldCount=0
+       elapsedSeconds=0L
+       sessionStartedAt=System.currentTimeMillis()
+       lastFingerprint=""
+       lastAutoAdvanceFingerprint=""
+       nextButtonLabel="Checking page"
+       currentPageTitle="Loading"
+       currentPageUrl=url
+       currentQuestion="Waiting for page scan"
+       lastSiteMessage="No result message detected"
+       logEvent("Survey opened — تم فتح رابط الاستبيان")
+       loadRequest+=1
+       browserReady=true
+       captchaPaused=false
+       pageLoading=true
+       surveyOutcome="Pending"
+       logEvent("Opening survey in the existing browser view")
+      }else logEvent("Please enter a valid HTTPS survey URL")},modifier=Modifier.weight(1f)) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Open Survey") }
    }
    if(browserReady) {
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)) {
@@ -167,68 +288,55 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
          override fun onPageFinished(view:WebView,url:String) {
           super.onPageFinished(view,url)
           pageLoading=false
-          pageNumber += 1
-          currentPageTitle=view.title ?: "Untitled page"
           currentPageUrl=url
-          currentQuestion="Page loaded; checking visible form fields"
-          logEvent("Page $pageNumber loaded: ${view.title ?: url}")
-          val js = "(function(){var t=(document.body&&document.body.innerText)||'';var visible=function(e){return !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)};var label=function(e){return (e.innerText||e.textContent||e.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ').toLowerCase()};var controls=[...document.querySelectorAll('input,textarea,select')].filter(visible);var buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var next=buttons.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(label(e)));var challenge=document.querySelector('iframe[src*=captcha i], [class*=captcha i], [id*=captcha i], textarea[name*=captcha i]');var captcha=!!challenge||/verify you are human|prove you are human|complete the captcha|security challenge/i.test(t);return JSON.stringify({captcha:captcha,next:!!next,nextLabel:next?label(next):'Not found',count:controls.length,done:/thank you for completing|survey completed|successfully submitted/i.test(t),rejected:/screened out|not eligible|you do not qualify|disqualified/i.test(t)})})()"
-          view.evaluateJavascript(js) { raw ->
-           val result=raw.orEmpty()
-           captchaPaused=result.contains("\\"captcha\\":true")
-           val hasNext=result.contains("\\"next\\":true")
-           nextButtonLabel=if(hasNext) "Next / Continue" else "Not found"
-           val count=Regex("\\"count\\":(\\d+)").find(result)?.groupValues?.getOrNull(1)
-           currentQuestion=count?.let { "$it visible form fields" } ?: "Page scanned"
-           if(captchaPaused) logEvent("CAPTCHA detected — paused for manual completion")
-           if(result.contains("\\"done\\":true")) { surveyOutcome="Site reported completion"; lastSiteMessage="Completion message displayed by the website"; logEvent(lastSiteMessage) }
-           else if(result.contains("\\"rejected\\":true")) { surveyOutcome="Site reported screening out"; lastSiteMessage="Ineligibility message displayed by the website"; logEvent(lastSiteMessage) }
-           if(hasNext && autoAdvance && !captchaPaused) {
-            logEvent("Next / Continue detected")
-            view.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>(e.offsetWidth||e.offsetHeight||e.getClientRects().length)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'none'})()") { clicked ->
-             if(clicked?.contains("moved")==true) logEvent("Advanced using ordinary Next / Continue")
-            }
-           }
-          }
+          scanSurveyPage(view)
          }
         }
         browser=this
        }
       },modifier=Modifier.fillMaxWidth().height(440.dp),update={ view ->
        if(browser!==view) browser=view
-       if(requestedUrl.isNotBlank() && view.url != requestedUrl) view.loadUrl(requestedUrl)
+       if(requestedUrl.isNotBlank() && appliedLoadRequest != loadRequest) {
+         appliedLoadRequest=loadRequest
+         view.loadUrl(requestedUrl)
+        }
       })
       if(captchaPaused) {
-       Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
-       Button(onClick={
-        captchaPaused=false
-        logEvent("User resumed after CAPTCHA in the same browser session")
-        browser?.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>(e.offsetWidth||e.offsetHeight||e.getClientRects().length)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'waiting'})()") { result -> if(result?.contains("moved")==true) logEvent("Continued with Next / Continue after manual CAPTCHA") }
-       },modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
-      }
-      Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=cs.surfaceVariant)) {
-       Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
-        Text("Live Agent Dashboard",fontWeight=FontWeight.Bold,fontSize=18.sp)
-        Row(verticalAlignment=Alignment.CenterVertically) {
-         Text(if(captchaPaused) "Paused — CAPTCHA" else if(pageLoading) "Loading page" else "Monitoring",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-         Text("Page $pageNumber",color=cs.primary,fontWeight=FontWeight.Bold)
-        }
-        Text("Current page: $currentPageTitle",fontSize=13.sp)
-        Text("Visible form fields: $currentQuestion",fontSize=13.sp)
-        Text("Detected navigation: $nextButtonLabel",fontSize=13.sp)
-        Text("Website result: $surveyOutcome",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-        Text("Latest website signal: $lastSiteMessage",fontSize=12.sp,color=cs.onSurfaceVariant)
-        Text("Page URL: $currentPageUrl",fontSize=11.sp,color=cs.onSurfaceVariant,maxLines=2)
-        Row(verticalAlignment=Alignment.CenterVertically) {
-         Text("Auto-follow Next / Continue",modifier=Modifier.weight(1f),fontSize=13.sp)
-         Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
-        }
-        Text("Final Submit / Finish controls are never activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
+        Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
+        Button(onClick={
+         captchaPaused=false
+         lastAutoAdvanceFingerprint=""
+         logEvent("User resumed after CAPTCHA in the same browser session")
+         browser?.let { scanSurveyPage(it) }
+        },modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
        }
-      }
-      Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
+       Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=cs.surfaceVariant)) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+         Text("Live Agent Dashboard",fontWeight=FontWeight.Bold,fontSize=18.sp)
+         Row(verticalAlignment=Alignment.CenterVertically) {
+          Text(if(captchaPaused) "Paused — CAPTCHA" else if(pageLoading) "Loading page" else "Monitoring",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+          Text("Page $pageNumber",color=cs.primary,fontWeight=FontWeight.Bold)
+         }
+         LinearProgressIndicator(progress=if(pageLoading) 0.35f else if(captchaPaused) 0f else 1f,modifier=Modifier.fillMaxWidth())
+         Text("Session elapsed: " + (elapsedSeconds / 60) + "m " + (elapsedSeconds % 60) + "s",fontSize=13.sp)
+         Text("Pages detected: $totalPagesSeen  •  Visible fields: $visibleFieldCount",fontSize=13.sp)
+         Text("Current page: $currentPageTitle",fontSize=13.sp)
+         Text("Page host: " + (android.net.Uri.parse(currentPageUrl).host ?: "Unavailable"),fontSize=12.sp,color=cs.onSurfaceVariant)
+         Text("Current question: $currentQuestion",fontSize=13.sp)
+         Text("Navigation control: $nextButtonLabel",fontSize=13.sp)
+         Text("Website result: $surveyOutcome",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+         Text("Site signal: $lastSiteMessage",fontSize=12.sp,color=cs.onSurfaceVariant)
+         Row(verticalAlignment=Alignment.CenterVertically) {
+          Text("Auto-follow Next / Continue",modifier=Modifier.weight(1f),fontSize=13.sp)
+          Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;lastAutoAdvanceFingerprint="";logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
+         }
+         OutlinedButton(onClick={browser?.let { scanSurveyPage(it) }},modifier=Modifier.fillMaxWidth(),enabled=!pageLoading&&!captchaPaused) { Text("Scan current page") }
+         Text("Only clear Next / Continue controls are followed. Submit, Finish, Complete and unclear actions are not activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
+        }
+       }Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
       ActivityLine("Survey opened","تم فتح رابط الاستبيان","Opened")
-      ActivityLine("Page 1 — Profile",if(profileStage=="Waiting for page analysis") "بانتظار تحليل الصفحة" else "تم فتح الصفحة — تحليل الإجابات غير مفعّل بعد",profileStage)
+      ActivityLine("Pages detected","$totalPagesSeen pages observed in this browser session","Live")
+       ActivityLine("Visible fields","$visibleFieldCount fields detected on the current page","Live")
       ActivityLine("Current page",currentPageTitle+" — "+currentPageUrl,if(pageLoading) "Loading" else "Loaded")
       Row(verticalAlignment=Alignment.CenterVertically) {
        Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
