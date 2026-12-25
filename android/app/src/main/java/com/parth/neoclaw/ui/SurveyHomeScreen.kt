@@ -1,6 +1,16 @@
 package com.parth.neoclaw.ui
 
 import android.content.Context
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +23,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.parth.neoclaw.engine.AgentOrchestrator
 import androidx.compose.material3.*
@@ -73,6 +85,12 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
  var saved by remember { mutableStateOf(false) }
  var apiKeyInput by remember { mutableStateOf("") }
  var apiKeyAdded by remember { mutableStateOf(orchestrator.llmService.hasAPIKey) }
+ var browser by remember { mutableStateOf<WebView?>(null) }
+ var browserReady by remember { mutableStateOf(false) }
+ var captchaPaused by remember { mutableStateOf(false) }
+ var activity by remember { mutableStateOf(listOf("Ready — add a survey URL to begin.")) }
+ var surveyOutcome by remember { mutableStateOf("Pending") }
+ fun logEvent(message: String) { val stamp=SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()); activity=(activity + "$stamp  $message").takeLast(80) }
  Scaffold(
   containerColor=cs.background,
   topBar={ TopAppBar(title={Text("Survey Assistant",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},colors=TopAppBarDefaults.topAppBarColors(containerColor=cs.background)) }
@@ -100,6 +118,56 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
       Icon(Icons.Default.Add,null); Spacer(Modifier.width(6.dp)); Text("Add")
      }
      Text(if(apiKeyAdded)"A key is saved for the configured connection." else "Add a key for the connection configured in the app.",fontSize=12.sp,color=cs.onSurfaceVariant)
+    }
+   }
+   Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.fillMaxWidth()) {
+    Button(onClick={
+     val url=values["survey_url"].orEmpty().trim()
+     if(url.startsWith("https://")) {
+      browser?.loadUrl(url)
+      browserReady=true
+      captchaPaused=false
+      surveyOutcome="Pending"
+      logEvent("Opening survey page")
+     } else logEvent("Please enter a valid HTTPS survey URL")
+    },modifier=Modifier.weight(1f)) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Open Survey") }
+   }
+   if(browserReady) {
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)) {
+     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+      Text("Survey Browser",fontWeight=FontWeight.Bold)
+      AndroidView(factory={ ctx ->
+       WebView(ctx).apply {
+        settings.javaScriptEnabled=true
+        settings.domStorageEnabled=true
+        webChromeClient=WebChromeClient()
+        webViewClient=object:WebViewClient() {
+         override fun onPageFinished(view:WebView,url:String) {
+          super.onPageFinished(view,url)
+          logEvent("Page loaded: ${view.title ?: url}")
+          view.evaluateJavascript("(document.body && document.body.innerText || '').slice(0,12000)") { raw ->
+           val text=raw.orEmpty().lowercase()
+           val captcha= listOf("captcha","verify you are human","prove you are human","security challenge").any { text.contains(it) }
+           if(captcha) { captchaPaused=true; logEvent("CAPTCHA detected — waiting for you to solve it") }
+           if(listOf("thank you for completing","survey completed","successfully submitted").any { text.contains(it) }) { surveyOutcome="Accepted"; logEvent("Site displayed a completion message") }
+           else if(listOf("screened out","not eligible","you do not qualify","disqualified").any { text.contains(it) }) { surveyOutcome="Rejected / Screened out"; logEvent("Site displayed an ineligibility message") }
+          }
+         }
+        }
+        browser=this
+       }
+      },modifier=Modifier.fillMaxWidth().height(440.dp),update={ if(browser!==it) browser=it })
+      if(captchaPaused) {
+       Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
+       Button(onClick={captchaPaused=false;logEvent("User resumed after CAPTCHA")},modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
+      }
+      Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold)
+      Text("Activity",fontWeight=FontWeight.Bold)
+      Column(Modifier.heightIn(max=180.dp).verticalScroll(rememberScrollState())) {
+       activity.forEach { Text(it,fontSize=11.sp,color=cs.onSurfaceVariant) }
+      }
+      Text("The assistant does not submit the final survey. Review and submit it yourself.",fontSize=11.sp,color=cs.onSurfaceVariant)
+     }
     }
    }
    SurveyProfileSection("Personal Information",personalFields,values){saved=false}
