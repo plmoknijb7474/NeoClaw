@@ -71,7 +71,7 @@ private val familyFields = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
+fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onViewResult: (String) -> Unit = {}) {
  val context= LocalContext.current
  val cs= MaterialTheme.colorScheme
  val prefs= remember { encryptedSurveyPrefs(context) }
@@ -90,6 +90,9 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
  var browserReady by remember { mutableStateOf(false) }
  var captchaPaused by remember { mutableStateOf(false) }
  var activity by remember { mutableStateOf(listOf("Ready — add a survey URL to begin.")) }
+ var profileStage by remember { mutableStateOf("Waiting for survey") }
+ var eligibilityStage by remember { mutableStateOf("Waiting for survey") }
+ var pageNumber by remember { mutableIntStateOf(0) }
  var surveyOutcome by remember { mutableStateOf("Pending") }
  fun logEvent(message: String) { val stamp=SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()); activity=(activity + "$stamp  $message").takeLast(80) }
  Scaffold(
@@ -126,6 +129,10 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
      val url=values["survey_url"].orEmpty().trim()
      if(url.startsWith("https://")) {
       requestedUrl=url
+      pageNumber=0
+      profileStage="Waiting for page analysis"
+      eligibilityStage="Waiting"
+      logEvent("Survey opened — تم فتح رابط الاستبيان")
       browser?.loadUrl(url)
       browserReady=true
       captchaPaused=false
@@ -146,6 +153,9 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
         webViewClient=object:WebViewClient() {
          override fun onPageFinished(view:WebView,url:String) {
           super.onPageFinished(view,url)
+          pageNumber += 1
+          if(pageNumber == 1) { profileStage="Page opened — analysis pending"; logEvent("Page 1 — Profile | تم فتح صفحة الملف الشخصي") }
+          else { eligibilityStage="Page opened — checking pending"; logEvent("Page " + pageNumber + " — Eligibility / Survey | تم فتح الصفحة") }
           logEvent("Page loaded: ${view.title ?: url}")
           view.evaluateJavascript("(document.body && document.body.innerText || '').slice(0,12000)") { raw ->
            val text=raw.orEmpty().lowercase()
@@ -166,8 +176,15 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
        Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
        Button(onClick={captchaPaused=false;logEvent("User resumed after CAPTCHA")},modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
       }
-      Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold)
-      Text("Activity",fontWeight=FontWeight.Bold)
+      Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
+      ActivityLine("Survey opened","تم فتح رابط الاستبيان","Opened")
+      ActivityLine("Page 1 — Profile",if(profileStage=="Waiting for page analysis") "بانتظار تحليل الصفحة" else "تم فتح الصفحة — تحليل الإجابات غير مفعّل بعد",profileStage)
+      ActivityLine("Page 2 — Eligibility",if(eligibilityStage=="Waiting") "بانتظار نتيجة التحقق من الأهلية" else "تم فتح الصفحة — النتيجة غير مؤكدة",eligibilityStage)
+      Row(verticalAlignment=Alignment.CenterVertically) {
+       Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+       TextButton(onClick={onViewResult(surveyOutcome)}) { Text("View result") }
+      }
+      Text("Activity log",fontWeight=FontWeight.Bold)
       Column(Modifier.heightIn(max=180.dp).verticalScroll(rememberScrollState())) {
        activity.forEach { Text(it,fontSize=11.sp,color=cs.onSurfaceVariant) }
       }
@@ -187,6 +204,38 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
     Icon(Icons.Default.Save,null); Spacer(Modifier.width(8.dp)); Text(if(saved)"Profile Saved" else "Save Profile",fontWeight=FontWeight.Bold)
    }
    Spacer(Modifier.height(20.dp))
+  }
+ }
+}
+
+@Composable
+private fun ActivityLine(title:String,detail:String,status:String) {
+ val cs=MaterialTheme.colorScheme
+ Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+  Row(verticalAlignment=Alignment.CenterVertically) {
+   Text(title,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+   Text(status,fontSize=11.sp,color=cs.primary)
+  }
+  Text(detail,fontSize=12.sp,color=cs.onSurfaceVariant)
+ }
+ Divider(color=cs.outlineVariant)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SurveyResultScreen(result:String,onBack:()->Unit) {
+ val cs=MaterialTheme.colorScheme
+ Scaffold(topBar={TopAppBar(title={Text("Survey Result",fontWeight=FontWeight.Bold)},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}})}) { padding ->
+  Column(Modifier.fillMaxSize().padding(padding).padding(22.dp),verticalArrangement=Arrangement.spacedBy(14.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+   Icon(Icons.Default.Assignment,null,tint=cs.primary,modifier=Modifier.size(54.dp))
+   Text("Survey result",fontSize=22.sp,fontWeight=FontWeight.Bold)
+   Text(result,fontSize=19.sp,fontWeight=FontWeight.SemiBold,color=cs.primary)
+   Text(when(result) {
+    "Accepted" -> "The website displayed a completion message. This does not independently verify payment or reward."
+    "Rejected / Screened out" -> "The website displayed an ineligibility or screening-out message."
+    else -> "The website has not provided a clear acceptance or rejection signal yet. The result remains pending."
+   },color=cs.onSurfaceVariant)
+   OutlinedButton(onClick=onBack,modifier=Modifier.fillMaxWidth()) { Text("Back to Survey Activity") }
   }
  }
 }
