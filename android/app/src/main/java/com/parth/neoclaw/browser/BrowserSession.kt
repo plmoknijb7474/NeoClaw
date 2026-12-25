@@ -19,8 +19,8 @@ import android.os.Message
 import java.util.UUID
 
 /**
- * Wrapper around a headless WebView for agent interactions.
- * Uses proper event simulation (MouseEvent/PointerEvent) for SPA compatibility.
+ * Wrapper around a survey WebView session.
+ * Keeps mixed-content and third-party cookie access disabled by default.
  */
 class BrowserSession(
     val sessionId: String = UUID.randomUUID().toString().take(8),
@@ -62,14 +62,14 @@ class BrowserSession(
                     loadWithOverviewMode = true
                     setSupportMultipleWindows(true)
                     javaScriptCanOpenWindowsAutomatically = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     // Use a standard Chrome mobile UA so sites serve normal mobile content
                     userAgentString = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.64 Mobile Safari/537.36"
                 }
 
                 val cookieManager = CookieManager.getInstance()
                 cookieManager.setAcceptCookie(true)
-                cookieManager.setAcceptThirdPartyCookies(this, true)
+                cookieManager.setAcceptThirdPartyCookies(this, false)
 
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
