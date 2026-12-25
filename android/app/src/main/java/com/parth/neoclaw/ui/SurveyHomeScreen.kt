@@ -172,7 +172,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
           currentPageUrl=url
           currentQuestion="Page loaded; checking visible form fields"
           logEvent("Page $pageNumber loaded: ${view.title ?: url}")
-          val js = "(function(){var t=(document.body&&document.body.innerText)||'';var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));return JSON.stringify({captcha:/captcha|verify you are human|prove you are human|security challenge/i.test(t),next:!!x,count:document.querySelectorAll('input,textarea,select').length,done:/thank you for completing|survey completed|successfully submitted/i.test(t),rejected:/screened out|not eligible|you do not qualify|disqualified/i.test(t)})})()"
+          val js = "(function(){var t=(document.body&&document.body.innerText)||'';var visible=function(e){return !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)};var label=function(e){return (e.innerText||e.textContent||e.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ').toLowerCase()};var controls=[...document.querySelectorAll('input,textarea,select')].filter(visible);var buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var next=buttons.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(label(e)));var challenge=document.querySelector('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i], textarea[name*="captcha" i]');var captcha=!!challenge||/verify you are human|prove you are human|complete the captcha|security challenge/i.test(t);return JSON.stringify({captcha:captcha,next:!!next,nextLabel:next?label(next):'Not found',count:controls.length,done:/thank you for completing|survey completed|successfully submitted/i.test(t),rejected:/screened out|not eligible|you do not qualify|disqualified/i.test(t)})})()"
           view.evaluateJavascript(js) { raw ->
            val result=raw.orEmpty()
            captchaPaused=result.contains("\\"captcha\\":true")
@@ -185,7 +185,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
            else if(result.contains("\\"rejected\\":true")) { surveyOutcome="Site reported screening out"; lastSiteMessage="Ineligibility message displayed by the website"; logEvent(lastSiteMessage) }
            if(hasNext && autoAdvance && !captchaPaused) {
             logEvent("Next / Continue detected")
-            view.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'none'})()") { clicked ->
+            view.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>(e.offsetWidth||e.offsetHeight||e.getClientRects().length)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'none'})()") { clicked ->
              if(clicked?.contains("moved")==true) logEvent("Advanced using ordinary Next / Continue")
             }
            }
@@ -203,7 +203,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
        Button(onClick={
         captchaPaused=false
         logEvent("User resumed after CAPTCHA in the same browser session")
-        browser?.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null&&!e.disabled);var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'waiting'})()") { result -> if(result?.contains("moved")==true) logEvent("Continued with Next / Continue after manual CAPTCHA") }
+        browser?.evaluateJavascript("(function(){var n=function(e){return (e.innerText||e.value||e.getAttribute('aria-label')||'').trim().toLowerCase()};var a=[...document.querySelectorAll('button,a,[role=button]')].filter(e=>(e.offsetWidth||e.offsetHeight||e.getClientRects().length)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');var x=a.find(e=>/^(next|continue|next page|continue to next|proceed)$/.test(n(e)));if(x){x.click();return 'moved'}return 'waiting'})()") { result -> if(result?.contains("moved")==true) logEvent("Continued with Next / Continue after manual CAPTCHA") }
        },modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
       }
       Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=cs.surfaceVariant)) {
@@ -214,10 +214,11 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
          Text("Page $pageNumber",color=cs.primary,fontWeight=FontWeight.Bold)
         }
         Text("Current page: $currentPageTitle",fontSize=13.sp)
-        Text("Current question / fields: $currentQuestion",fontSize=13.sp)
-        Text("Navigation: $nextButtonLabel",fontSize=13.sp)
+        Text("Visible form fields: $currentQuestion",fontSize=13.sp)
+        Text("Detected navigation: $nextButtonLabel",fontSize=13.sp)
         Text("Website result: $surveyOutcome",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-        Text("Signal: $lastSiteMessage",fontSize=12.sp,color=cs.onSurfaceVariant)
+        Text("Latest website signal: $lastSiteMessage",fontSize=12.sp,color=cs.onSurfaceVariant)
+        Text("Page URL: $currentPageUrl",fontSize=11.sp,color=cs.onSurfaceVariant,maxLines=2)
         Row(verticalAlignment=Alignment.CenterVertically) {
          Text("Auto-follow Next / Continue",modifier=Modifier.weight(1f),fontSize=13.sp)
          Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
@@ -228,7 +229,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
       Text("Survey Activity",fontWeight=FontWeight.Bold,fontSize=18.sp)
       ActivityLine("Survey opened","تم فتح رابط الاستبيان","Opened")
       ActivityLine("Page 1 — Profile",if(profileStage=="Waiting for page analysis") "بانتظار تحليل الصفحة" else "تم فتح الصفحة — تحليل الإجابات غير مفعّل بعد",profileStage)
-      ActivityLine("Page 2 — Eligibility",if(eligibilityStage=="Waiting") "بانتظار نتيجة التحقق من الأهلية" else "تم فتح الصفحة — النتيجة غير مؤكدة",eligibilityStage)
+      ActivityLine("Current page",currentPageTitle+" — "+currentPageUrl,if(pageLoading) "Loading" else "Loaded")
       Row(verticalAlignment=Alignment.CenterVertically) {
        Text("Survey result: $surveyOutcome",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
        TextButton(onClick={onViewResult(surveyOutcome)}) { Text("View result") }
