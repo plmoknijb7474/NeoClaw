@@ -13,6 +13,7 @@ import androidx.navigation.navArgument
 import com.parth.neoclaw.engine.AgentOrchestrator
 import com.parth.neoclaw.ui.ChatScreen
 import com.parth.neoclaw.ui.SurveyHomeScreen
+import com.parth.neoclaw.ui.SurveyResultScreen
 import com.parth.neoclaw.ui.OnboardingScreen
 import com.parth.neoclaw.ui.SettingsScreen
 import com.parth.neoclaw.ui.SkillBrowserScreen
@@ -53,7 +54,18 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable("survey") {
-                        SurveyHomeScreen(orchestrator = orchestrator, onBack = { navController.popBackStack() })
+                        SurveyHomeScreen(
+                            orchestrator = orchestrator,
+                            onBack = { navController.popBackStack() },
+                            onViewResult = { result ->
+                                navController.currentBackStackEntry?.savedStateHandle?.set("survey_result", result)
+                                navController.navigate("survey_result")
+                            }
+                        )
+                    }
+                    composable("survey_result") {
+                        val result = navController.previousBackStackEntry?.savedStateHandle?.get<String>("survey_result") ?: "Pending"
+                        SurveyResultScreen(result = result, onBack = { navController.popBackStack() })
                     }
                     composable("settings") {
                         SettingsScreen(
