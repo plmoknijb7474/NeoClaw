@@ -171,16 +171,16 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
     currentQuestion=data.optString("question","Page scanned")
     val hasNext=data.optBoolean("hasNext")
     nextButtonLabel=if(hasNext)data.optString("nextLabel","Next / Continue") else "Not found"
-    if(data.optBoolean("done")&&surveyOutcome!="Site reported completion"){
+    if(data.optBoolean("done") && surveyOutcome != "Site reported completion"){
      surveyOutcome="Site reported completion"
      lastSiteMessage=data.optString("message","Website completion message detected")
      logEvent(lastSiteMessage)
-    }else if(data.optBoolean("rejected")&&surveyOutcome!="Site reported screening out"){
+    }else if(data.optBoolean("rejected") && surveyOutcome != "Site reported screening out"){
      surveyOutcome="Site reported screening out"
      lastSiteMessage=data.optString("message","Website ineligibility message detected")
      logEvent(lastSiteMessage)
     }
-    if(hasNext&&autoAdvance&&surveyOutcome=="Pending"&&fingerprint!=lastAutoAdvanceFingerprint){
+    if(hasNext && autoAdvance && surveyOutcome == "Pending" && fingerprint != lastAutoAdvanceFingerprint){
      lastAutoAdvanceFingerprint=fingerprint
      logEvent("Eligible Next / Continue control detected")
      val clickJs="""
