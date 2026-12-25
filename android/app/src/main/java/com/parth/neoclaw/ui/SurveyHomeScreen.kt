@@ -26,6 +26,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.parth.neoclaw.engine.AgentOrchestrator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.parth.neoclaw.models.Message
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +87,9 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
  var saved by remember { mutableStateOf(false) }
  var apiKeyInput by remember { mutableStateOf("") }
  var apiKeyAdded by remember { mutableStateOf(orchestrator.llmService.hasAPIKey) }
+ var analyzingPage by remember { mutableStateOf(false) }
+ var analysisStatus by remember { mutableStateOf("Add your API key, then analyze this page.") }
+ val surveyScope = rememberCoroutineScope()
  var browser by remember { mutableStateOf<WebView?>(null) }
  var requestedUrl by remember { mutableStateOf("") }
  var browserReady by remember { mutableStateOf(false) }
@@ -124,7 +130,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
       return true;
      });
      var bodyText=((document.body&&document.body.innerText)||'').replace(/\s+/g,' ').trim();
-     var fields=Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select')).filter(visible);
+     var fields=Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select'));
      var first=fields.find(function(e){
       var type=(e.type||'').toLowerCase();
       if(['checkbox','radio','file','submit','button'].includes(type))return false;
@@ -146,7 +152,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
      var rejected=/screened out|not eligible|you do not qualify|disqualified|not a match for this survey/i.test(bodyText);
      var message=done?'Website completion message detected':(rejected?'Website ineligibility message detected':'No clear result message');
      return JSON.stringify({captcha:captcha,done:done,rejected:rejected,hasNext:!!next,nextLabel:next?norm(next):'',
-      fieldCount:fields.length,question:question||(fields.length?'Visible form fields detected':'No visible form fields'),
+      fieldCount:fields.length,question:question||(fields.length?'Form fields found in page DOM':'No form fields detected'),
       title:document.title||'Untitled page',url:location.href,fingerprint:fingerprint,message:message});
     })()
    """.trimIndent()
@@ -197,6 +203,63 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit, onView
       val clicked=try{JSONTokener(clickRaw ?: "null").nextValue() as? String}catch(_:Exception){null}
       if(clicked=="clicked")logEvent("Advanced using Next / Continue in the same browser session")
       else{lastAutoAdvanceFingerprint="";logEvent("Next / Continue changed before activation; waiting")}
+     }
+    }
+   }
+  }
+
+  fun analyzeAndFillPage(view: WebView) {
+   if (analyzingPage || captchaPaused || pageLoading) return
+   if (!orchestrator.llmService.hasAPIKey) { analysisStatus="Add an API key first."; return }
+   analyzingPage=true
+   analysisStatus="Reading page and matching confirmed profile details…"
+   val js = """
+    (function(){var els=Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select'));var text=((document.body&&document.body.textContent)||'').replace(/\\s+/g,' ').trim();return JSON.stringify({title:document.title,url:location.href,text:text.slice(0,16000),fields:els.map(function(e,i){var labels=e.labels?Array.from(e.labels).map(function(l){return l.innerText}).join(' '):'';return {id:e.id||'',name:e.name||'',type:(e.type||e.tagName||'').toLowerCase(),label:(e.getAttribute('aria-label')||labels||e.getAttribute('placeholder')||e.name||e.id||('Field '+(i+1))).trim(),value:e.value||'',visible:!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length),options:e.tagName==='SELECT'?Array.from(e.options).map(function(o){return {text:o.text,value:o.value}}).slice(0,25):[]}})})})()
+   """.trimIndent()
+   view.evaluateJavascript(js) { raw ->
+    val encoded=try { JSONTokener(raw ?: "null").nextValue() as? String } catch (_:Exception) { null }
+    val page=try { encoded?.let { JSONObject(it) } } catch (_:Exception) { null }
+    if(page==null){analyzingPage=false;analysisStatus="Could not read the page.";return@evaluateJavascript}
+    val profile=JSONObject()
+    fields.forEach { field -> values[field.key].orEmpty().trim().takeIf { it.isNotBlank() }?.let { profile.put(field.key,it) } }
+    if(profile.length()==0){analyzingPage=false;analysisStatus="Complete your profile first. Unknown answers remain blank.";return@evaluateJavascript}
+    val prompt = """
+You are a conservative survey form mapper. Return ONLY JSON: {"answers":[{"field":"exact DOM id or name","value":"exact copied profile value"}]}.
+PAGE_DATA: ${page}
+USER_PROFILE: ${profile}
+Only copy a value verbatim from USER_PROFILE. Never infer, estimate, calculate, or invent. Omit unknown or ambiguous answers. Only map ordinary text, number, and select fields. Do not answer consent, legal, sensitive, CAPTCHA, security, or eligibility questions. Never submit the form or navigate.
+    """.trimIndent()
+    surveyScope.launch {
+     try {
+      val response=orchestrator.llmService.send(
+       messages=listOf(Message(role=Message.Role.user,content=prompt)),
+       systemPrompt="Return strict JSON only. Copy only exact values from the provided profile; omit anything uncertain.",
+       tools=emptyList(),onToken={},onToolCalls={}
+      )
+      val jsonText=response.content.substringAfter("{","").let { if(it.isNotBlank()) "{$it" else "" }
+      val answers=JSONObject(jsonText).optJSONArray("answers") ?: org.json.JSONArray()
+      val allowedValues=fields.mapNotNull { values[it.key].orEmpty().trim().takeIf { v -> v.isNotBlank() } }.toSet()
+      val safe=org.json.JSONArray()
+      for(i in 0 until answers.length()){
+       val a=answers.optJSONObject(i) ?: continue
+       val target=a.optString("field").trim()
+       val value=a.optString("value").trim()
+       if(target.isNotBlank() && value in allowedValues) safe.put(JSONObject().put("field",target).put("value",value))
+      }
+      val payloadJs=JSONObject.quote(JSONObject().put("answers",safe).toString())
+      val fillJs="""
+       (function(){var d=JSON.parse($payloadJs);var count=0;d.answers.forEach(function(a){var e=null;try{e=document.getElementById(a.field)||document.querySelector('[name="'+CSS.escape(a.field)+'"]')}catch(x){}if(!e||!e.offsetParent)return;var t=(e.type||'').toLowerCase();if(['checkbox','radio','file','submit','button','password','hidden'].includes(t))return;if(e.tagName==='SELECT'){var o=Array.from(e.options).find(function(x){return x.value===a.value||x.text.trim()===a.value});if(!o)return;e.value=o.value}else{e.value=a.value}e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));count++});return String(count)})()
+      """.trimIndent()
+      view.evaluateJavascript(fillJs){ countRaw ->
+       val count=try{JSONTokener(countRaw ?: "0").nextValue() as? String ?: "0"}catch(_:Exception){"0"}
+       analysisStatus="Analysis complete — $count confirmed field(s) filled. Review them before continuing."
+       logEvent("AI analysis completed; $count profile-matched field(s) filled")
+       analyzingPage=false
+      }
+     } catch(e:Exception) {
+      analysisStatus="Analysis failed: ${e.message ?: "Check API key and model settings"}"
+      logEvent("AI page analysis failed")
+      analyzingPage=false
      }
     }
    }
@@ -334,6 +397,8 @@ Scaffold(
           Switch(checked=autoAdvance,onCheckedChange={autoAdvance=it;lastAutoAdvanceFingerprint="";logEvent(if(it) "Auto-follow enabled" else "Auto-follow disabled")})
          }
          OutlinedButton(onClick = { val currentBrowser = browser; if (currentBrowser != null) scanSurveyPage(currentBrowser) }, modifier=Modifier.fillMaxWidth(), enabled=!pageLoading&&!captchaPaused) { Text("Scan current page") }
+         Button(onClick={browser?.let { analyzeAndFillPage(it) }},modifier=Modifier.fillMaxWidth(),enabled=!pageLoading&&!captchaPaused&&!analyzingPage&&apiKeyAdded){Text(if(analyzingPage) "Analyzing…" else "Analyze & Fill Confirmed Fields")}
+         Text(analysisStatus,fontSize=12.sp,color=cs.onSurfaceVariant)
          Text("Only clear Next / Continue controls are followed. Submit, Finish, Complete and unclear actions are not activated.",fontSize=11.sp,color=cs.onSurfaceVariant)
         }
        }
