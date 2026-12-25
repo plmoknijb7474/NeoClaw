@@ -86,6 +86,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
  var apiKeyInput by remember { mutableStateOf("") }
  var apiKeyAdded by remember { mutableStateOf(orchestrator.llmService.hasAPIKey) }
  var browser by remember { mutableStateOf<WebView?>(null) }
+ var requestedUrl by remember { mutableStateOf("") }
  var browserReady by remember { mutableStateOf(false) }
  var captchaPaused by remember { mutableStateOf(false) }
  var activity by remember { mutableStateOf(listOf("Ready — add a survey URL to begin.")) }
@@ -124,6 +125,7 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
     Button(onClick={
      val url=values["survey_url"].orEmpty().trim()
      if(url.startsWith("https://")) {
+      requestedUrl=url
       browser?.loadUrl(url)
       browserReady=true
       captchaPaused=false
@@ -156,7 +158,10 @@ fun SurveyHomeScreen(orchestrator: AgentOrchestrator, onBack: () -> Unit) {
         }
         browser=this
        }
-      },modifier=Modifier.fillMaxWidth().height(440.dp),update={ if(browser!==it) browser=it })
+      },modifier=Modifier.fillMaxWidth().height(440.dp),update={ view ->
+       if(browser!==view) browser=view
+       if(requestedUrl.isNotBlank() && view.url != requestedUrl) view.loadUrl(requestedUrl)
+      })
       if(captchaPaused) {
        Text("CAPTCHA needs your attention. Solve it in this browser window, then resume.",color=cs.error,fontWeight=FontWeight.Medium)
        Button(onClick={captchaPaused=false;logEvent("User resumed after CAPTCHA")},modifier=Modifier.fillMaxWidth()) { Icon(Icons.Default.PlayArrow,null); Spacer(Modifier.width(6.dp)); Text("Resume") }
