@@ -67,7 +67,8 @@ import androidx.compose.ui.layout.onSizeChanged
 @Composable
 fun ChatScreen(
     orchestrator: AgentOrchestrator,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenSurvey: () -> Unit = {}
 ) {
     val messages by orchestrator.messages.collectAsState()
     val isProcessing by orchestrator.isProcessing.collectAsState()
@@ -134,6 +135,9 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenSurvey) {
+                        Icon(Icons.Default.Assignment, "Survey", tint = cs.onSurfaceVariant)
+                    }
                     IconButton(onClick = { showTerminal = !showTerminal }) {
                         Icon(Icons.Default.Terminal, "Terminal", tint = cs.onSurfaceVariant)
                     }
