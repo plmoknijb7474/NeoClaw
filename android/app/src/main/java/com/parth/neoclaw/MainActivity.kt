@@ -12,6 +12,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.parth.neoclaw.engine.AgentOrchestrator
 import com.parth.neoclaw.ui.ChatScreen
+import com.parth.neoclaw.ui.SurveyHomeScreen
 import com.parth.neoclaw.ui.OnboardingScreen
 import com.parth.neoclaw.ui.SettingsScreen
 import com.parth.neoclaw.ui.SkillBrowserScreen
@@ -47,8 +48,12 @@ class MainActivity : ComponentActivity() {
                     composable("chat") {
                         ChatScreen(
                             orchestrator = orchestrator,
-                            onOpenSettings = { navController.navigate("settings") }
+                            onOpenSettings = { navController.navigate("settings") },
+                            onOpenSurvey = { navController.navigate("survey") }
                         )
+                    }
+                    composable("survey") {
+                        SurveyHomeScreen(onBack = { navController.popBackStack() })
                     }
                     composable("settings") {
                         SettingsScreen(
