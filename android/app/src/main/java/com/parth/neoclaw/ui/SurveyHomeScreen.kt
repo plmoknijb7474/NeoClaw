@@ -27,13 +27,14 @@ private data class ProfileField(val key: String, val label: String, val hint: St
 private val personalFields = listOf(
  ProfileField("age","Age","Your age",true),
  ProfileField("birth","Date / Year of Birth","e.g. 2007"),
- ProfileField("marital","Marital Status","e.g. Single, Married"),
+ ProfileField("marital","Spouse / Marital Status","e.g. Single, Married"),
  ProfileField("household","Household Size","Number of people",true),
  ProfileField("personal_income","Personal Annual Income (Before Taxes)","Amount and currency"),
  ProfileField("household_income","Total Household Annual Income (Before Taxes)","Amount and currency"),
  ProfileField("zip","ZIP / Postal Code","Postal code"),
  ProfileField("state","State / Region","State or region"),
- ProfileField("country","Country","Country")
+ ProfileField("country","Country","Country"),
+ ProfileField("ethnicity","Race / Ethnicity (Optional, Self-Declared)","Only if you choose to provide it")
 )
 private val workFields = listOf(
  ProfileField("occupation","Occupation / Work Type","Your occupation"),
